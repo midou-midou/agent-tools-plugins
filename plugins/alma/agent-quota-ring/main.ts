@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { execFile } from 'node:child_process';
 
 export type AgentBrand = 'antigravity' | 'codex' | 'deepseek' | 'claude' | 'gemini' | 'cursor' | 'copilot' | 'custom';
 
@@ -162,6 +163,73 @@ function defaultAgents(): AgentQuota[] {
     ];
 }
 
+function formatResetIso(iso?: string): string {
+    if (!iso) return '';
+    const targetMs = Date.parse(iso);
+    if (Number.isNaN(targetMs)) return '';
+    const diffSec = Math.floor((targetMs - Date.now()) / 1000);
+    return diffSec > 0 ? formatResetSeconds(diffSec) : '';
+}
+
+function resolveAgyBinary(): string {
+    if (process.platform === 'win32') {
+        const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+        const candidate = path.join(localAppData, 'agy', 'bin', 'agy.exe');
+        if (fs.existsSync(candidate)) return candidate;
+    }
+    return 'agy';
+}
+
+async function fetchLiveAntigravityQuota(logger: any): Promise<{ remainingPct: number; resetNote: string } | null> {
+    return new Promise((resolve) => {
+        const bin = resolveAgyBinary();
+        execFile(bin, ['usage'], { timeout: 10000, windowsHide: true }, (err, stdout) => {
+            if (err || !stdout) {
+                logger.warn(`[agent-quota-ring] agy usage failed: ${err?.message || 'empty output'}`);
+                resolve(null);
+                return;
+            }
+            const lines = stdout
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter(Boolean);
+
+            let primaryPct: number | null = null;
+            const summaryParts: string[] = [];
+
+            for (const line of lines) {
+                const cols = line.split('\t').map((c) => c.trim());
+                if (cols.length < 3) continue;
+                const [group, limitType, pctStr, resetIso] = cols;
+                const pctMatch = pctStr.match(/(\d+(?:\.\d+)?)\s*%/);
+                if (!pctMatch) continue;
+                const pct = Math.max(0, Math.min(100, Math.round(Number(pctMatch[1]))));
+                const isFiveHour = /five\s*hour|5h/i.test(limitType);
+                const isWeekly = /weekly/i.test(limitType);
+                const shortGroup = /gemini/i.test(group) ? 'Gemini' : /claude|gpt/i.test(group) ? 'Claude/GPT' : group;
+                const shortWindow = isFiveHour ? '5h' : isWeekly ? '周' : limitType;
+                const resetText = formatResetIso(resetIso);
+                summaryParts.push(`${shortGroup} ${shortWindow}剩余 ${pct}%${resetText ? ` (${resetText})` : ''}`);
+
+                if (/gemini/i.test(group) && isFiveHour) {
+                    primaryPct = pct;
+                } else if (primaryPct === null) {
+                    primaryPct = pct;
+                }
+            }
+
+            if (primaryPct === null) {
+                resolve(null);
+                return;
+            }
+            resolve({
+                remainingPct: primaryPct,
+                resetNote: summaryParts.join(' | '),
+            });
+        });
+    });
+}
+
 async function fetchLiveCodexQuota(logger: any): Promise<{ remainingPct: number; resetNote: string } | null> {
     try {
         const authPath = path.join(os.homedir(), '.codex', 'auth.json');
@@ -285,6 +353,22 @@ export async function activate(context: any) {
     };
 
     const syncLiveQuotas = async () => {
+        let changed = false;
+
+        const agy = agents.find((a) => a.id === 'antigravity');
+        if (agy) {
+            const liveAgy = await fetchLiveAntigravityQuota(context.logger);
+            if (liveAgy) {
+                agy.remaining = liveAgy.remainingPct;
+                agy.total = 100;
+                agy.unit = '%';
+                agy.source = 'live';
+                agy.resetNote = liveAgy.resetNote;
+                agy.updatedAt = new Date().toISOString();
+                changed = true;
+            }
+        }
+
         const codex = agents.find((a) => a.id === 'codex');
         if (codex) {
             const live = await fetchLiveCodexQuota(context.logger);
@@ -295,8 +379,12 @@ export async function activate(context: any) {
                 codex.source = 'live';
                 codex.resetNote = live.resetNote;
                 codex.updatedAt = new Date().toISOString();
-                await saveAgents();
+                changed = true;
             }
+        }
+
+        if (changed) {
+            await saveAgents();
         }
         updateStatusBar();
     };

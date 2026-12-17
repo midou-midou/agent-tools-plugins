@@ -14,7 +14,8 @@
     "settings:read",
     "settings:write",
     "network:fetch",
-    "filesystem:read"
+    "filesystem:read",
+    "process:spawn"
   ],
   "activationEvents": [
     "onStartup"
