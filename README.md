@@ -1,74 +1,68 @@
-# Paseo Plugins
+# Agent Tools Plugins
 
-面向 [Paseo](https://paseo.sh) 的个人实用插件集合仓库，聚焦桌面端交互提效与日常工作流增强。
+面向 **Alma** 与 **[Paseo](https://paseo.sh)** 的个人实用插件集合仓库，聚焦桌面端交互提效与日常工作流增强。
 
 ## 插件目录
 
+### Alma 插件 (`plugins/alma/`)
+
+| 插件名称 | 插件 ID | 简介 | 最低 Alma 版本 | 文档 |
+| --- | --- | --- | --- | --- |
+| **Auto-Allow Permissions** | `auto-allow-permissions` | 状态栏一键开关与基于白名单/黑名单的权限请求自动放行 | `>= 0.1.0` | [说明](./plugins/alma/auto-allow-permissions/README.md) |
+
+### Paseo 插件 (`plugins/paseo/`)
+
 | 插件名称 | 插件 ID | 简介 | 支持平台 | 最低 Paseo 版本 | 安装源 | 文档 |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Enter to Approve** | `enter-to-approve` | 权限确认弹窗按 `Enter` 一键同意批准，支持空输入框直接批准与多层防误触 | Desktop / Web | `>= 0.19.1` | `github:midou-midou/paseo-plugins:plugins/enter-to-approve` | [中文说明](./plugins/enter-to-approve/README.md) |
+| **Enter to Approve** | `enter-to-approve` | 权限确认弹窗按 `Enter` 一键同意批准，支持空输入框直接批准与多层防误触 | Desktop / Web | `>= 0.19.1` | `github:midou-midou/agent-tools-plugins:plugins/paseo/enter-to-approve` | [中文说明](./plugins/paseo/enter-to-approve/README.md) |
+
+---
 
 ## 快速安装
 
-### 前置条件
+### Alma 插件安装
 
-1. 已安装 Paseo（各插件具体最低版本见上方插件目录）；
-2. 在 Paseo 的 **Settings → Plugins** 中已启用插件支持。
+将 `plugins/alma/<plugin-dir>` 复制到本地 Alma 全局插件目录：
 
-> **安全提示**：Paseo 插件属于受信任、无沙箱运行的代码。请在安装前先阅读对应插件源码并确认信任后再启用。
+- **Windows**: `%USERPROFILE%\.config\alma\plugins\<plugin-dir>`
+- **macOS / Linux**: `~/.config/alma/plugins/<plugin-dir>`
 
-### 使用 CLI 安装
+然后在 Alma 的 **Settings → Plugins** 中刷新或启用对应插件。
 
-将下方路径中的 `<plugin-dir>` 替换为上方目录中对应的插件目录名即可：
+### Paseo 插件安装
 
-```bash
-paseo plugin install github:midou-midou/paseo-plugins:plugins/<plugin-dir>
-```
-
-例如安装 **Enter to Approve**：
+1. 确保已安装 Paseo 并在 **Settings → Plugins** 中启用插件支持；
+2. 使用 CLI 安装：
 
 ```bash
-paseo plugin install github:midou-midou/paseo-plugins:plugins/enter-to-approve
+paseo plugin install github:midou-midou/agent-tools-plugins:plugins/paseo/enter-to-approve
 ```
 
-### 在 Paseo 设置界面安装
+或在 Paseo **Settings → Plugins** 中直接粘贴上述安装源地址。
 
-1. 打开 Paseo **Settings → Plugins**；
-2. 粘贴插件目录表中的「安装源」地址（例如 `github:midou-midou/paseo-plugins:plugins/enter-to-approve`）并安装。
+> **安全提示**：插件属于受信任、无沙箱运行的代码，请在安装前阅读源码并确认信任后再启用。
 
-## 常用管理命令
-
-```bash
-# 查看已安装插件及状态
-paseo plugin ls
-
-# 更新指定插件
-paseo plugin update <plugin-id>
-
-# 启用 / 停用插件
-paseo plugin enable <plugin-id>
-paseo plugin disable <plugin-id>
-
-# 查看插件日志
-paseo plugin logs <plugin-id>
-
-# 卸载插件
-paseo plugin remove <plugin-id>
-```
+---
 
 ## 仓库结构
 
 ```text
-paseo-plugins/
-├── README.md                  # 仓库插件目录文档（本文件）
-├── LICENSE                    # MIT 许可证
+agent-tools-plugins/
+├── README.md                          # 仓库总览文档（本文件）
+├── LICENSE                            # MIT 许可证
 └── plugins/
-    └── enter-to-approve/      # 回车同意批准插件
-        ├── README.md          # 插件中文文档
-        ├── OVERVIEW.md        # Paseo 插件简介
-        ├── paseo-plugin.json  # 插件清单
-        ├── index.client.tsx   # 客户端入口
-        └── client/web.ts      # 桌面端/Web 核心实现
+    ├── alma/
+    │   └── auto-allow-permissions/    # Alma 权限自动放行插件
+    │       ├── README.md
+    │       ├── manifest.json
+    │       └── main.ts
+    └── paseo/
+        └── enter-to-approve/          # Paseo 回车同意批准插件
+            ├── README.md
+            ├── OVERVIEW.md
+            ├── paseo-plugin.json
+            ├── index.client.tsx
+            └── client/web.ts
 ```
 
 ## 许可证
