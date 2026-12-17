@@ -1,128 +1,40 @@
-import * as http from 'node:http';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { spawn } from 'node:child_process';
-import { renderPanelHtml } from './panel';
 
-function openInSystemBrowser(url: string): void {
-    try {
-        if (process.platform === 'win32') {
-            spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-        } else if (process.platform === 'darwin') {
-            spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
-        } else {
-            spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
-        }
-    } catch {
-        // Fallback handled by caller
-    }
-}
-
-export type AgentLogo = 'claude' | 'openai' | 'gemini' | 'cursor' | 'copilot' | 'custom';
+export type AgentBrand = 'antigravity' | 'codex' | 'deepseek' | 'claude' | 'gemini' | 'cursor' | 'copilot' | 'custom';
 
 export interface AgentQuota {
     id: string;
     name: string;
-    logo: AgentLogo;
+    brand: AgentBrand;
+    logoBadge: string;
     enabled: boolean;
-    remaining: number;
+    /** null means real quota is not yet fetched or calibrated (never fake 100%) */
+    remaining: number | null;
     total: number;
     unit: string;
-    source: 'auto' | 'manual';
+    source: 'live' | 'calibrated' | 'uncalibrated';
     resetNote: string;
     updatedAt: string;
 }
 
-const STORAGE_KEY = 'agent_quotas_v1';
+const STORAGE_KEY = 'agent_quotas_v2';
+const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 
-function detectLocalSources(): Record<string, boolean> {
-    const home = os.homedir();
-    return {
-        claude: Boolean(process.env.ANTHROPIC_API_KEY || fs.existsSync(path.join(home, '.claude'))),
-        openai: Boolean(
-            process.env.OPENAI_API_KEY ||
-                fs.existsSync(path.join(home, '.codex')) ||
-                fs.existsSync(path.join(home, '.config', 'alma', 'plugins', 'openai-codex-auth')),
-        ),
-        gemini: Boolean(
-            process.env.GEMINI_API_KEY ||
-                process.env.GOOGLE_API_KEY ||
-                fs.existsSync(path.join(home, '.gemini')),
-        ),
-        cursor: fs.existsSync(path.join(home, '.cursor')),
-        copilot: fs.existsSync(path.join(home, '.config', 'github-copilot')),
-    };
-}
+const BRAND_BADGES: Record<AgentBrand, string> = {
+    antigravity: '✦',
+    codex: '◎',
+    deepseek: '◈',
+    claude: '✳',
+    gemini: '✧',
+    cursor: '◇',
+    copilot: '❖',
+    custom: '⚡',
+};
 
-function defaultAgents(): AgentQuota[] {
-    const detected = detectLocalSources();
-    const now = new Date().toISOString();
-    return [
-        {
-            id: 'claude',
-            name: 'Claude',
-            logo: 'claude',
-            enabled: true,
-            remaining: 100,
-            total: 100,
-            unit: '%',
-            source: detected.claude ? 'auto' : 'manual',
-            resetNote: detected.claude ? '已检测本地环境 · 支持会话自动扣减' : '点击圆环手动校准额度',
-            updatedAt: now,
-        },
-        {
-            id: 'openai',
-            name: 'OpenAI / Codex',
-            logo: 'openai',
-            enabled: true,
-            remaining: 100,
-            total: 100,
-            unit: '%',
-            source: detected.openai ? 'auto' : 'manual',
-            resetNote: detected.openai ? '已检测本地环境 · 支持会话自动扣减' : '点击圆环手动校准额度',
-            updatedAt: now,
-        },
-        {
-            id: 'gemini',
-            name: 'Gemini',
-            logo: 'gemini',
-            enabled: true,
-            remaining: 100,
-            total: 100,
-            unit: '%',
-            source: detected.gemini ? 'auto' : 'manual',
-            resetNote: detected.gemini ? '已检测本地环境 · 支持会话自动扣减' : '点击圆环手动校准额度',
-            updatedAt: now,
-        },
-        {
-            id: 'cursor',
-            name: 'Cursor',
-            logo: 'cursor',
-            enabled: true,
-            remaining: 500,
-            total: 500,
-            unit: 'reqs',
-            source: detected.cursor ? 'auto' : 'manual',
-            resetNote: '月度快速请求额度',
-            updatedAt: now,
-        },
-        {
-            id: 'copilot',
-            name: 'Copilot',
-            logo: 'copilot',
-            enabled: true,
-            remaining: 100,
-            total: 100,
-            unit: '%',
-            source: detected.copilot ? 'auto' : 'manual',
-            resetNote: '月度补全与对话额度',
-            updatedAt: now,
-        },
-    ];
-}
-
-function ringGlyph(pct: number): string {
+function ringGlyph(pct: number | null): string {
+    if (pct === null) return '◌';
     if (pct >= 88) return '●';
     if (pct >= 63) return '◕';
     if (pct >= 38) return '◑';
@@ -130,16 +42,184 @@ function ringGlyph(pct: number): string {
     return '○';
 }
 
-function pctOf(a: AgentQuota): number {
-    if (a.total <= 0) return 0;
+function pctOf(a: AgentQuota): number | null {
+    if (a.remaining === null || a.total <= 0) return null;
     return Math.max(0, Math.min(100, Math.round((a.remaining / a.total) * 100)));
+}
+
+function formatResetSeconds(seconds?: number): string {
+    if (!seconds || seconds <= 0) return '';
+    const hrs = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    if (hrs >= 24) {
+        const days = Math.floor(hrs / 24);
+        const remHrs = hrs % 24;
+        return `${days}天${remHrs}小时后重置`;
+    }
+    if (hrs > 0) return `${hrs}小时${mins}分后重置`;
+    return `${Math.max(1, mins)}分钟后重置`;
+}
+
+function defaultAgents(): AgentQuota[] {
+    const home = os.homedir();
+    const now = new Date().toISOString();
+    const hasAgy = fs.existsSync(path.join(home, '.gemini', 'antigravity-cli'));
+    const hasCodex = fs.existsSync(path.join(home, '.codex', 'auth.json'));
+    const hasClaude = Boolean(process.env.ANTHROPIC_API_KEY || fs.existsSync(path.join(home, '.claude')));
+
+    return [
+        {
+            id: 'antigravity',
+            name: 'Antigravity',
+            brand: 'antigravity',
+            logoBadge: BRAND_BADGES.antigravity,
+            enabled: true,
+            remaining: null,
+            total: 100,
+            unit: '%',
+            source: 'uncalibrated',
+            resetNote: hasAgy ? '本地无公开额度接口，点击手动校准' : '点击手动校准剩余额度',
+            updatedAt: now,
+        },
+        {
+            id: 'codex',
+            name: 'Codex',
+            brand: 'codex',
+            logoBadge: BRAND_BADGES.codex,
+            enabled: true,
+            remaining: null,
+            total: 100,
+            unit: '%',
+            source: 'uncalibrated',
+            resetNote: hasCodex ? '等待拉取 ChatGPT / Codex 实时额度…' : '未检测到 ~/.codex/auth.json',
+            updatedAt: now,
+        },
+        {
+            id: 'deepseek',
+            name: 'DeepSeek',
+            brand: 'deepseek',
+            logoBadge: BRAND_BADGES.deepseek,
+            enabled: true,
+            remaining: null,
+            total: 100,
+            unit: '%',
+            source: 'uncalibrated',
+            resetNote: '点击手动校准余额/额度',
+            updatedAt: now,
+        },
+        {
+            id: 'claude',
+            name: 'Claude',
+            brand: 'claude',
+            logoBadge: BRAND_BADGES.claude,
+            enabled: hasClaude,
+            remaining: null,
+            total: 100,
+            unit: '%',
+            source: 'uncalibrated',
+            resetNote: '点击手动校准剩余额度',
+            updatedAt: now,
+        },
+        {
+            id: 'gemini',
+            name: 'Gemini',
+            brand: 'gemini',
+            logoBadge: BRAND_BADGES.gemini,
+            enabled: false,
+            remaining: null,
+            total: 100,
+            unit: '%',
+            source: 'uncalibrated',
+            resetNote: '点击手动校准剩余额度',
+            updatedAt: now,
+        },
+        {
+            id: 'cursor',
+            name: 'Cursor',
+            brand: 'cursor',
+            logoBadge: BRAND_BADGES.cursor,
+            enabled: false,
+            remaining: null,
+            total: 500,
+            unit: 'reqs',
+            source: 'uncalibrated',
+            resetNote: '月度快速请求额度（点击校准）',
+            updatedAt: now,
+        },
+        {
+            id: 'copilot',
+            name: 'Copilot',
+            brand: 'copilot',
+            logoBadge: BRAND_BADGES.copilot,
+            enabled: false,
+            remaining: null,
+            total: 100,
+            unit: '%',
+            source: 'uncalibrated',
+            resetNote: '月度额度（点击校准）',
+            updatedAt: now,
+        },
+    ];
+}
+
+async function fetchLiveCodexQuota(logger: any): Promise<{ remainingPct: number; resetNote: string } | null> {
+    try {
+        const authPath = path.join(os.homedir(), '.codex', 'auth.json');
+        if (!fs.existsSync(authPath)) return null;
+        const raw = JSON.parse(fs.readFileSync(authPath, 'utf-8'));
+        const accessToken = raw?.tokens?.access_token;
+        const accountId = raw?.tokens?.account_id;
+        if (!accessToken || !accountId) return null;
+
+        const res = await fetch(CODEX_USAGE_URL, {
+            method: 'GET',
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'chatgpt-account-id': accountId,
+                originator: 'codex_cli_rs',
+                accept: 'application/json',
+            },
+        });
+        if (!res.ok) {
+            logger.warn(`[agent-quota-ring] Codex quota fetch failed: HTTP ${res.status}`);
+            return null;
+        }
+        const data: any = await res.json();
+        const primary = data?.rate_limit?.primary_window;
+        const secondary = data?.rate_limit?.secondary_window;
+        const win = primary || secondary;
+        if (!win || typeof win.used_percent !== 'number') return null;
+
+        const remainingPct = Math.max(0, Math.min(100, Math.round(100 - win.used_percent)));
+        const parts: string[] = [];
+        if (data?.plan_type) parts.push(`Plan: ${data.plan_type}`);
+        if (primary && typeof primary.used_percent === 'number') {
+            const pRem = Math.max(0, Math.min(100, Math.round(100 - primary.used_percent)));
+            const pReset = formatResetSeconds(primary.reset_after_seconds);
+            parts.push(`5h剩余 ${pRem}%${pReset ? ` (${pReset})` : ''}`);
+        }
+        if (secondary && typeof secondary.used_percent === 'number') {
+            const sRem = Math.max(0, Math.min(100, Math.round(100 - secondary.used_percent)));
+            const sReset = formatResetSeconds(secondary.reset_after_seconds);
+            parts.push(`周剩余 ${sRem}%${sReset ? ` (${sReset})` : ''}`);
+        }
+        return {
+            remainingPct,
+            resetNote: parts.join(' | ') || '实时同步自 ChatGPT / Codex',
+        };
+    } catch (err: any) {
+        logger.warn(`[agent-quota-ring] Codex quota error: ${err?.message || err}`);
+        return null;
+    }
 }
 
 function matchAgentIdFromModel(modelName: string): string | null {
     const m = modelName.toLowerCase();
+    if (m.includes('antigravity') || m.includes('neon')) return 'antigravity';
+    if (m.includes('deepseek')) return 'deepseek';
+    if (m.includes('codex') || m.includes('gpt') || m.includes('openai') || /\bo[134]\b/.test(m)) return 'codex';
     if (m.includes('claude') || m.includes('anthropic') || m.includes('sonnet') || m.includes('opus')) return 'claude';
-    if (m.includes('gpt') || m.includes('codex') || m.includes('openai') || /\bo[134]\b/.test(m)) return 'openai';
-    if (m.includes('gemini') || m.includes('antigravity') || m.includes('neon')) return 'gemini';
+    if (m.includes('gemini')) return 'gemini';
     return null;
 }
 
@@ -147,6 +227,14 @@ export async function activate(context: any) {
     let agents: AgentQuota[] = (await context.storage.local.get(STORAGE_KEY)) || defaultAgents();
     if (!Array.isArray(agents) || agents.length === 0) {
         agents = defaultAgents();
+    } else {
+        // Ensure Antigravity & DeepSeek exist if migrating
+        const defaults = defaultAgents();
+        for (const d of defaults) {
+            if (!agents.some((a) => a.id === d.id)) {
+                agents.unshift(d);
+            }
+        }
     }
 
     const saveAgents = async () => {
@@ -159,118 +247,204 @@ export async function activate(context: any) {
     const getAlignment = (): 'left' | 'right' =>
         context.settings.get('statusBarAlignment', 'right') === 'left' ? 'left' : 'right';
 
-    // Ensure legacy saved items have enabled flag
-    agents = agents.map((a) => ({ ...a, enabled: a.enabled !== false }));
-
     const statusBar = context.ui.createStatusBarItem({
         id: 'quota-ring-status',
         alignment: getAlignment(),
         priority: 30,
     });
-    statusBar.command = `${context.id}.openPanel`;
+    statusBar.command = `${context.id}.showMenu`;
 
     const updateStatusBar = () => {
         if (!isShowInStatusBar()) {
             statusBar.hide?.();
             return;
         }
-        const visible = agents.filter((a) => a.enabled !== false);
+        const visible = agents.filter((a) => a.enabled);
         if (visible.length === 0) {
-            statusBar.text = '○ Quota (0)';
-            statusBar.tooltip = '未勾选任何模型（点击打开圆环面板进行勾选）';
+            statusBar.text = '◌ Quota (未勾选)';
+            statusBar.tooltip = '点击勾选要展示的模型 / Agent';
             statusBar.show();
             return;
         }
         const parts = visible.slice(0, 4).map((a) => {
             const pct = pctOf(a);
-            const shortName = a.name.split('/')[0].trim();
-            return `${ringGlyph(pct)} ${shortName} ${pct}%`;
+            const pctText = pct === null ? '--' : `${pct}%`;
+            return `${ringGlyph(pct)} ${a.logoBadge}${a.name} ${pctText}`;
         });
         statusBar.text = parts.join(' · ');
         statusBar.tooltip = [
-            'Agent 剩余额度（点击打开圆环面板）',
-            ...visible.map((a) => `${ringGlyph(pctOf(a))} ${a.name}: ${pctOf(a)}% (${a.remaining}/${a.total} ${a.unit})`),
+            'Agent 剩余额度（点击打开管理菜单）',
+            ...visible.map((a) => {
+                const pct = pctOf(a);
+                const val = pct === null ? '未校准' : `${pct}% (${a.remaining}/${a.total} ${a.unit})`;
+                const tag = a.source === 'live' ? '[实时]' : a.source === 'calibrated' ? '[已校准]' : '[未校准]';
+                return `${ringGlyph(pct)} ${a.logoBadge} ${a.name}: ${val} ${tag}${a.resetNote ? ' — ' + a.resetNote : ''}`;
+            }),
         ].join('\n');
         statusBar.show();
     };
 
-    // Local HTTP server for the interactive circular-ring panel
-    let panelUrl = '';
-    const server = http.createServer(async (req, res) => {
-        const url = req.url || '/';
-        if (url === '/api/quotas' && req.method === 'GET') {
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ agents, lowQuotaThreshold: getLowThreshold() }));
-            return;
-        }
-        if (url === '/api/quotas/visibility' && req.method === 'POST') {
-            let body = '';
-            req.on('data', (chunk) => (body += chunk));
-            req.on('end', async () => {
-                try {
-                    const parsed = JSON.parse(body);
-                    const enabledSet = new Set<string>(Array.isArray(parsed.enabledIds) ? parsed.enabledIds.map(String) : []);
-                    agents = agents.map((a) => ({ ...a, enabled: enabledSet.has(a.id) }));
-                    await saveAgents();
-                    updateStatusBar();
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ ok: true, enabledIds: Array.from(enabledSet) }));
-                } catch (err: any) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
-                }
-            });
-            return;
-        }
-        if (url === '/api/quotas' && req.method === 'POST') {
-            let body = '';
-            req.on('data', (chunk) => (body += chunk));
-            req.on('end', async () => {
-                try {
-                    const item = JSON.parse(body);
-                    const idx = agents.findIndex((a) => a.id === item.id);
-                    const updated: AgentQuota = {
-                        id: String(item.id),
-                        name: String(item.name || 'Custom Agent'),
-                        logo: (item.logo || 'custom') as AgentLogo,
-                        enabled: idx >= 0 ? agents[idx].enabled !== false : true,
-                        remaining: Math.max(0, Number(item.remaining ?? 0)),
-                        total: Math.max(1, Number(item.total ?? 100)),
-                        unit: String(item.unit ?? '%'),
-                        source: 'manual',
-                        resetNote: String(item.resetNote ?? ''),
-                        updatedAt: new Date().toISOString(),
-                    };
-                    if (idx >= 0) agents[idx] = updated;
-                    else agents.push(updated);
-                    await saveAgents();
-                    updateStatusBar();
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ ok: true, agent: updated }));
-                } catch (err: any) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
-                }
-            });
-            return;
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(renderPanelHtml());
-    });
-
-    await new Promise<void>((resolve) => {
-        server.listen(0, '127.0.0.1', () => {
-            const addr = server.address();
-            if (addr && typeof addr === 'object') {
-                panelUrl = `http://127.0.0.1:${addr.port}`;
+    const syncLiveQuotas = async () => {
+        const codex = agents.find((a) => a.id === 'codex');
+        if (codex) {
+            const live = await fetchLiveCodexQuota(context.logger);
+            if (live) {
+                codex.remaining = live.remainingPct;
+                codex.total = 100;
+                codex.unit = '%';
+                codex.source = 'live';
+                codex.resetNote = live.resetNote;
+                codex.updatedAt = new Date().toISOString();
+                await saveAgents();
             }
-            resolve();
+        }
+        updateStatusBar();
+    };
+
+    const calibrateAgent = async (target: AgentQuota) => {
+        const val = await context.ui.showInputBox({
+            title: `校准 ${target.logoBadge} ${target.name} 剩余额度（总额度: ${target.total} ${target.unit}）`,
+            value: target.remaining === null ? '' : String(target.remaining),
+            placeholder: `输入当前真实剩余值（0 ~ ${target.total}）`,
         });
+        if (val === undefined) return { cancelled: true };
+        const num = Number(val);
+        if (Number.isNaN(num) || num < 0) {
+            context.ui.showError('请输入有效的非负数字');
+            return { error: 'invalid_number' };
+        }
+        target.remaining = num;
+        target.source = 'calibrated';
+        target.resetNote = `手动校准于 ${new Date().toLocaleTimeString()}`;
+        target.updatedAt = new Date().toISOString();
+        await saveAgents();
+        updateStatusBar();
+        const pct = pctOf(target);
+        context.ui.showNotification(`${target.logoBadge} ${target.name} 剩余额度已校准为 ${pct}%`, {
+            type: 'success',
+            duration: 2500,
+        });
+        return { id: target.id, remaining: target.remaining, percent: pct };
+    };
+
+    const configureModels = async () => {
+        const picked = await context.ui.showQuickPick(
+            agents.map((a) => ({
+                label: `${a.enabled ? '[✓]' : '[ ]'} ${a.logoBadge} ${a.name}`,
+                description: a.enabled ? '当前展示（点击隐藏）' : '当前隐藏（点击展示）',
+                value: a.id,
+            })),
+            { title: '勾选 / 取消展示的模型（选中的展示，未选中的隐藏）' },
+        );
+        if (!picked) return { cancelled: true };
+        const id = picked.value ?? picked;
+        const target = agents.find((a) => a.id === id);
+        if (!target) return { cancelled: true };
+        target.enabled = !target.enabled;
+        await saveAgents();
+        updateStatusBar();
+        context.ui.showNotification(`${target.logoBadge} ${target.name} 已${target.enabled ? '开启展示' : '隐藏'}`, {
+            type: 'info',
+            duration: 2500,
+        });
+        return { id: target.id, enabled: target.enabled };
+    };
+
+    const showMenuCmd = context.commands.register('showMenu', {
+        title: 'Open Agent Quota Ring Menu',
+        description: 'View Agent remaining quotas, calibrate values, or toggle visible models inside Alma',
+        handler: async () => {
+            const visible = agents.filter((a) => a.enabled);
+            const items = [
+                ...visible.map((a) => {
+                    const pct = pctOf(a);
+                    const pctLabel = pct === null ? '未校准' : `${pct}%`;
+                    return {
+                        label: `${ringGlyph(pct)} ${a.logoBadge} ${a.name} — ${pctLabel}`,
+                        description: a.resetNote || '点击手动校准',
+                        value: `agent:${a.id}`,
+                    };
+                }),
+                {
+                    label: '⚙ 勾选显示模型',
+                    description: '选择要在状态栏展示的 Agent / 模型',
+                    value: 'action:configure',
+                },
+                {
+                    label: '↻ 刷新实时额度',
+                    description: '重新同步 Codex 实时接口额度',
+                    value: 'action:refresh',
+                },
+            ];
+
+            const picked = await context.ui.showQuickPick(items, {
+                title: 'Agent 剩余额度（圆环状态）',
+                placeholder: '选择 Agent 校准额度，或勾选要展示的模型',
+            });
+            if (!picked) return { cancelled: true };
+            const val = String(picked.value ?? picked);
+            if (val === 'action:configure') return configureModels();
+            if (val === 'action:refresh') {
+                await syncLiveQuotas();
+                context.ui.showNotification('已刷新实时额度', { type: 'success', duration: 2000 });
+                return { refreshed: true };
+            }
+            if (val.startsWith('agent:')) {
+                const id = val.slice('agent:'.length);
+                const target = agents.find((a) => a.id === id);
+                if (target) return calibrateAgent(target);
+            }
+            return { ok: true };
+        },
     });
 
-    updateStatusBar();
+    const configureModelsCmd = context.commands.register('configureModels', {
+        title: 'Configure Visible Models',
+        description: 'Toggle which Agent/model quotas are shown in the status bar',
+        handler: configureModels,
+    });
 
-    // Auto-track Alma chat usage when enabled
+    const updateQuotaCmd = context.commands.register('updateQuota', {
+        title: 'Calibrate Agent Remaining Quota',
+        description: 'Manually calibrate remaining quota for an Agent',
+        handler: async () => {
+            const picked = await context.ui.showQuickPick(
+                agents.map((a) => {
+                    const pct = pctOf(a);
+                    return {
+                        label: `${ringGlyph(pct)} ${a.logoBadge} ${a.name}`,
+                        description: pct === null ? '未校准' : `${pct}% (${a.remaining}/${a.total} ${a.unit})`,
+                        value: a.id,
+                    };
+                }),
+                { title: '选择要校准额度的 Agent' },
+            );
+            if (!picked) return { cancelled: true };
+            const id = picked.value ?? picked;
+            const target = agents.find((a) => a.id === id);
+            if (!target) return { cancelled: true };
+            return calibrateAgent(target);
+        },
+    });
+
+    const refreshCmd = context.commands.register('refresh', {
+        title: 'Refresh Real Quotas',
+        description: 'Fetch live quota from supported providers (e.g., Codex)',
+        handler: async () => {
+            await syncLiveQuotas();
+            return {
+                agents: agents.map((a) => ({
+                    id: a.id,
+                    name: a.name,
+                    enabled: a.enabled,
+                    percent: pctOf(a),
+                    source: a.source,
+                    resetNote: a.resetNote,
+                })),
+            };
+        },
+    });
+
     const msgSub = context.events.on('chat.message.didReceive', async (input: any) => {
         if (!isAutoTrack()) return;
         const model = String(input?.model || input?.message?.model || '');
@@ -278,7 +452,7 @@ export async function activate(context: any) {
         if (!agentId) return;
 
         const target = agents.find((a) => a.id === agentId);
-        if (!target) return;
+        if (!target || target.remaining === null || target.source === 'live') return;
 
         const totalTokens = Number(
             input?.usage?.totalTokens ??
@@ -286,7 +460,6 @@ export async function activate(context: any) {
         );
         if (totalTokens <= 0) return;
 
-        // Deduct proportional estimate when unit is '%' (e.g., 10k tokens ≈ 0.1%) or exact k tokens
         const delta = target.unit === '%' ? Number((totalTokens / 100_000).toFixed(2)) : Math.round(totalTokens / 1000);
         if (delta > 0) {
             target.remaining = Math.max(0, Number((target.remaining - delta).toFixed(2)));
@@ -295,126 +468,35 @@ export async function activate(context: any) {
             updateStatusBar();
 
             const pct = pctOf(target);
-            if (pct <= getLowThreshold()) {
-                context.ui.showWarning(`${target.name} 剩余额度较低：${pct}%`);
+            if (pct !== null && pct <= getLowThreshold()) {
+                context.ui.showWarning(`${target.logoBadge} ${target.name} 剩余额度较低：${pct}%`);
             }
         }
     });
 
-    const openPanelCmd = context.commands.register('openPanel', {
-        title: 'Open Agent Quota Ring Panel',
-        description: 'Open the visual circular-ring Agent quota dashboard',
-        handler: async () => {
-            if (panelUrl) {
-                openInSystemBrowser(panelUrl);
-                try {
-                    await context.ui.openExternal(panelUrl);
-                } catch {
-                    // Ignore headless openExternal errors
-                }
-                context.ui.showNotification(`已打开圆环额度面板: ${panelUrl}`, {
-                    type: 'info',
-                    duration: 3500,
-                });
-            }
-            return { url: panelUrl };
-        },
-    });
-
-    const updateQuotaCmd = context.commands.register('updateQuota', {
-        title: 'Update Agent Remaining Quota',
-        description: 'Manually update remaining quota for an Agent',
-        handler: async () => {
-            const picked = await context.ui.showQuickPick(
-                agents.map((a) => ({
-                    label: `${ringGlyph(pctOf(a))} ${a.name}`,
-                    description: `${pctOf(a)}% (${a.remaining}/${a.total} ${a.unit})`,
-                    value: a.id,
-                })),
-                { title: '选择要更新额度的 Agent' },
-            );
-            if (!picked) return { cancelled: true };
-            const id = picked.value ?? picked;
-            const target = agents.find((a) => a.id === id);
-            if (!target) return { cancelled: true };
-
-            const val = await context.ui.showInputBox({
-                title: `更新 ${target.name} 剩余额度（总额度: ${target.total} ${target.unit}）`,
-                value: String(target.remaining),
-                placeholder: `输入 0 ~ ${target.total}`,
-            });
-            if (val === undefined) return { cancelled: true };
-            const num = Number(val);
-            if (Number.isNaN(num) || num < 0) {
-                context.ui.showError('请输入有效的非负数字');
-                return { error: 'invalid_number' };
-            }
-            target.remaining = num;
-            target.updatedAt = new Date().toISOString();
-            await saveAgents();
-            updateStatusBar();
-            context.ui.showNotification(`${target.name} 剩余额度已更新为 ${pctOf(target)}%`, { type: 'success' });
-            return { id: target.id, remaining: target.remaining, percent: pctOf(target) };
-        },
-    });
-
-    const configureModelsCmd = context.commands.register('configureModels', {
-        title: 'Configure Visible Models',
-        description: 'Toggle which Agent/model quotas are shown in the status bar and ring panel',
-        handler: async () => {
-            const picked = await context.ui.showQuickPick(
-                agents.map((a) => ({
-                    label: `${a.enabled !== false ? '[✓]' : '[ ]'} ${a.name}`,
-                    description: a.enabled !== false ? '当前展示（点击隐藏）' : '当前隐藏（点击展示）',
-                    value: a.id,
-                })),
-                { title: '勾选 / 取消展示的模型' },
-            );
-            if (!picked) return { cancelled: true };
-            const id = picked.value ?? picked;
-            const target = agents.find((a) => a.id === id);
-            if (!target) return { cancelled: true };
-            target.enabled = target.enabled === false;
-            await saveAgents();
-            updateStatusBar();
-            context.ui.showNotification(
-                `${target.name} 已${target.enabled ? '开启展示' : '隐藏'}`,
-                { type: 'info', duration: 2500 },
-            );
-            return { id: target.id, enabled: target.enabled };
-        },
-    });
-
-    const refreshCmd = context.commands.register('refresh', {
-        title: 'Refresh Agent Quotas',
-        description: 'Refresh local detection and status bar display',
-        handler: async () => {
-            const detected = detectLocalSources();
-            for (const a of agents) {
-                if (a.id in detected && detected[a.id]) {
-                    a.source = 'auto';
-                }
-            }
-            await saveAgents();
-            updateStatusBar();
-            return { url: panelUrl, count: agents.length };
-        },
-    });
-
     const settingsSub = context.settings.onDidChange(() => updateStatusBar());
 
-    context.logger.info(`[agent-quota-ring] Activated. Panel at ${panelUrl}`);
+    // Initial render & live quota sync
+    updateStatusBar();
+    await syncLiveQuotas();
+
+    const intervalMs = Math.max(1, Number(context.settings.get('refreshIntervalMinutes', 5))) * 60_000;
+    const timer = setInterval(() => {
+        syncLiveQuotas().catch(() => {});
+    }, intervalMs);
+
+    context.logger.info('[agent-quota-ring] Activated (in-Alma mode, no external web panel).');
 
     return {
         dispose() {
+            clearInterval(timer);
             msgSub?.dispose?.();
-            openPanelCmd?.dispose?.();
-            updateQuotaCmd?.dispose?.();
+            showMenuCmd?.dispose?.();
             configureModelsCmd?.dispose?.();
+            updateQuotaCmd?.dispose?.();
             refreshCmd?.dispose?.();
             settingsSub?.dispose?.();
             statusBar?.dispose?.();
-            server.close();
         },
     };
 }

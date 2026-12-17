@@ -60,8 +60,7 @@ agent-tools-plugins/
     │   └── agent-quota-ring/          # Alma Agent 圆环剩余额度插件
     │       ├── README.md
     │       ├── manifest.json
-    │       ├── main.ts
-    │       └── panel.ts
+    │       └── main.ts
     └── paseo/
         └── enter-to-approve/          # Paseo 回车同意批准插件
             ├── README.md

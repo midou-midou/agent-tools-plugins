@@ -1,16 +1,11 @@
 # Agent Quota Ring (Alma Plugin)
 
-用**圆环进度条**直观展示各 Agent 剩余额度，并用各 **Agent 专属 Logo**（Claude、OpenAI/Codex、Gemini、Cursor、Copilot 及自定义 Agent）进行区分。
+纯 Alma 内置的 **圆环剩余额度状态栏插件**（无需打开外部网页），用圆环符号（`● ◕ ◑ ◔ ○ ◌`）表示剩余额度，并用各 Agent 专属图标区分（`✦ Antigravity`、`◎ Codex`、`◈ DeepSeek`、`✳ Claude`、`✧ Gemini`、`◇ Cursor`、`❖ Copilot`）。
 
 ## 功能特性
 
-- **底部状态栏实时摘要**：以圆环符号（`● ◕ ◑ ◔ ○`）+ 百分比展示核心 Agent 剩余额度，点击即可打开可视化圆环面板。
-- **SVG 圆环可视化面板**：
-  - 每个 Agent 拥有独立 SVG 圆环进度条与品牌 Logo；
-  - 按剩余比例自动变色（绿色 > 50%、琥珀色 20%–50%、红色 ≤ 20%）；
-  - 点击任意圆环卡片可直接校准剩余/总额度，或点击「+ 添加 Agent」新增自定义 Agent。
-- **本地环境检测 + 会话自动扣减**：自动检测本机 Claude / Codex / Gemini / Cursor / Copilot 环境，并支持在 Alma 会话中按模型自动记录用量。
-
-## 安装
-
-将本目录复制到 `~/.config/alma/plugins/agent-quota-ring/`，在 Alma **Settings → Plugins** 中刷新启用即可。
+- **纯 Alma 内置交互**：点击状态栏直接弹出 Alma 原生菜单，可查看明细、手动校准额度、刷新实时额度或勾选要展示的模型。
+- **真实额度优先（不虚标 100%）**：
+  - **Codex**：自动读取 `~/.codex/auth.json` 并定时拉取 ChatGPT / Codex 实时剩余额度（含 5h 窗口与周窗口重置时间）；
+  - **Antigravity / DeepSeek / Claude 等**：本地无公开额度接口时显示 `◌ --`（未校准），支持一键手动校准，并在会话中按用量自动扣减。
+- **勾选展示模型**：选中的模型在状态栏展示，未选中的自动隐藏。
