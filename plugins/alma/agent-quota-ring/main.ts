@@ -2,7 +2,22 @@ import * as http from 'node:http';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { spawn } from 'node:child_process';
 import { renderPanelHtml } from './panel';
+
+function openInSystemBrowser(url: string): void {
+    try {
+        if (process.platform === 'win32') {
+            spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        } else if (process.platform === 'darwin') {
+            spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+        } else {
+            spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+        }
+    } catch {
+        // Fallback handled by caller
+    }
+}
 
 export type AgentLogo = 'claude' | 'openai' | 'gemini' | 'cursor' | 'copilot' | 'custom';
 
@@ -291,7 +306,16 @@ export async function activate(context: any) {
         description: 'Open the visual circular-ring Agent quota dashboard',
         handler: async () => {
             if (panelUrl) {
-                await context.ui.openExternal(panelUrl);
+                openInSystemBrowser(panelUrl);
+                try {
+                    await context.ui.openExternal(panelUrl);
+                } catch {
+                    // Ignore headless openExternal errors
+                }
+                context.ui.showNotification(`已打开圆环额度面板: ${panelUrl}`, {
+                    type: 'info',
+                    duration: 3500,
+                });
             }
             return { url: panelUrl };
         },

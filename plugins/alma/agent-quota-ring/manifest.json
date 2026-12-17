@@ -14,6 +14,7 @@
     "settings:read",
     "settings:write",
     "system:openExternal",
+    "process:spawn",
     "network:localhost"
   ],
   "activationEvents": [
