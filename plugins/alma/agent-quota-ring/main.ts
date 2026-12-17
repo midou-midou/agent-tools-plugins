@@ -180,54 +180,82 @@ function resolveAgyBinary(): string {
     return 'agy';
 }
 
-async function fetchLiveAntigravityQuota(logger: any): Promise<{ remainingPct: number; resetNote: string } | null> {
+async function runAgyUsageSilent(bin: string): Promise<string | null> {
+    const bunGlobal = (globalThis as any).Bun;
+    if (bunGlobal && typeof bunGlobal.spawn === 'function') {
+        try {
+            const proc = bunGlobal.spawn([bin, 'usage'], {
+                stdout: 'pipe',
+                stderr: 'pipe',
+                stdin: 'ignore',
+                windowsHide: true,
+            });
+            const timer = setTimeout(() => {
+                try {
+                    proc.kill();
+                } catch {}
+            }, 10000);
+            const stdout = await new Response(proc.stdout).text();
+            clearTimeout(timer);
+            const exitCode = await proc.exited;
+            return exitCode === 0 ? stdout : null;
+        } catch {
+            return null;
+        }
+    }
+
     return new Promise((resolve) => {
-        const bin = resolveAgyBinary();
         execFile(bin, ['usage'], { timeout: 10000, windowsHide: true }, (err, stdout) => {
             if (err || !stdout) {
-                logger.warn(`[agent-quota-ring] agy usage failed: ${err?.message || 'empty output'}`);
                 resolve(null);
                 return;
             }
-            const lines = stdout
-                .split(/\r?\n/)
-                .map((l) => l.trim())
-                .filter(Boolean);
-
-            let primaryPct: number | null = null;
-            const summaryParts: string[] = [];
-
-            for (const line of lines) {
-                const cols = line.split('\t').map((c) => c.trim());
-                if (cols.length < 3) continue;
-                const [group, limitType, pctStr, resetIso] = cols;
-                const pctMatch = pctStr.match(/(\d+(?:\.\d+)?)\s*%/);
-                if (!pctMatch) continue;
-                const pct = Math.max(0, Math.min(100, Math.round(Number(pctMatch[1]))));
-                const isFiveHour = /five\s*hour|5h/i.test(limitType);
-                const isWeekly = /weekly/i.test(limitType);
-                const shortGroup = /gemini/i.test(group) ? 'Gemini' : /claude|gpt/i.test(group) ? 'Claude/GPT' : group;
-                const shortWindow = isFiveHour ? '5h' : isWeekly ? '周' : limitType;
-                const resetText = formatResetIso(resetIso);
-                summaryParts.push(`${shortGroup} ${shortWindow}剩余 ${pct}%${resetText ? ` (${resetText})` : ''}`);
-
-                if (/gemini/i.test(group) && isFiveHour) {
-                    primaryPct = pct;
-                } else if (primaryPct === null) {
-                    primaryPct = pct;
-                }
-            }
-
-            if (primaryPct === null) {
-                resolve(null);
-                return;
-            }
-            resolve({
-                remainingPct: primaryPct,
-                resetNote: summaryParts.join(' | '),
-            });
+            resolve(stdout);
         });
     });
+}
+
+async function fetchLiveAntigravityQuota(logger: any): Promise<{ remainingPct: number; resetNote: string } | null> {
+    const bin = resolveAgyBinary();
+    const stdout = await runAgyUsageSilent(bin);
+    if (!stdout) {
+        logger.warn('[agent-quota-ring] agy usage failed or returned empty output');
+        return null;
+    }
+    const lines = stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+    let primaryPct: number | null = null;
+    const summaryParts: string[] = [];
+
+    for (const line of lines) {
+        const cols = line.split('\t').map((c) => c.trim());
+        if (cols.length < 3) continue;
+        const [group, limitType, pctStr, resetIso] = cols;
+        const pctMatch = pctStr.match(/(\d+(?:\.\d+)?)\s*%/);
+        if (!pctMatch) continue;
+        const pct = Math.max(0, Math.min(100, Math.round(Number(pctMatch[1]))));
+        const isFiveHour = /five\s*hour|5h/i.test(limitType);
+        const isWeekly = /weekly/i.test(limitType);
+        const shortGroup = /gemini/i.test(group) ? 'Gemini' : /claude|gpt/i.test(group) ? 'Claude/GPT' : group;
+        const shortWindow = isFiveHour ? '5h' : isWeekly ? '周' : limitType;
+        const resetText = formatResetIso(resetIso);
+        summaryParts.push(`${shortGroup} ${shortWindow}剩余 ${pct}%${resetText ? ` (${resetText})` : ''}`);
+
+        if (/gemini/i.test(group) && isFiveHour) {
+            primaryPct = pct;
+        } else if (primaryPct === null) {
+            primaryPct = pct;
+        }
+    }
+
+    if (primaryPct === null) return null;
+    return {
+        remainingPct: primaryPct,
+        resetNote: summaryParts.join(' | '),
+    };
 }
 
 async function fetchLiveCodexQuota(logger: any): Promise<{ remainingPct: number; resetNote: string } | null> {
