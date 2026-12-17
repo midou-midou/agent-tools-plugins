@@ -39,7 +39,7 @@
       },
       {
         "id": "refresh",
-        "title": "Refresh Real Quotas",
+        "title": "Refresh All Quotas",
         "category": "Quota Ring"
       }
     ],

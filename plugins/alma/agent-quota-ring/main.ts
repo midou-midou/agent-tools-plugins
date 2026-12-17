@@ -382,33 +382,32 @@ export async function activate(context: any) {
 
     const syncLiveQuotas = async () => {
         let changed = false;
-
         const agy = agents.find((a) => a.id === 'antigravity');
-        if (agy) {
-            const liveAgy = await fetchLiveAntigravityQuota(context.logger);
-            if (liveAgy) {
-                agy.remaining = liveAgy.remainingPct;
-                agy.total = 100;
-                agy.unit = '%';
-                agy.source = 'live';
-                agy.resetNote = liveAgy.resetNote;
-                agy.updatedAt = new Date().toISOString();
-                changed = true;
-            }
+        const codex = agents.find((a) => a.id === 'codex');
+
+        const [liveAgy, liveCodex] = await Promise.all([
+            agy ? fetchLiveAntigravityQuota(context.logger) : Promise.resolve(null),
+            codex ? fetchLiveCodexQuota(context.logger) : Promise.resolve(null),
+        ]);
+
+        if (agy && liveAgy) {
+            agy.remaining = liveAgy.remainingPct;
+            agy.total = 100;
+            agy.unit = '%';
+            agy.source = 'live';
+            agy.resetNote = liveAgy.resetNote;
+            agy.updatedAt = new Date().toISOString();
+            changed = true;
         }
 
-        const codex = agents.find((a) => a.id === 'codex');
-        if (codex) {
-            const live = await fetchLiveCodexQuota(context.logger);
-            if (live) {
-                codex.remaining = live.remainingPct;
-                codex.total = 100;
-                codex.unit = '%';
-                codex.source = 'live';
-                codex.resetNote = live.resetNote;
-                codex.updatedAt = new Date().toISOString();
-                changed = true;
-            }
+        if (codex && liveCodex) {
+            codex.remaining = liveCodex.remainingPct;
+            codex.total = 100;
+            codex.unit = '%';
+            codex.source = 'live';
+            codex.resetNote = liveCodex.resetNote;
+            codex.updatedAt = new Date().toISOString();
+            changed = true;
         }
 
         if (changed) {
@@ -487,8 +486,8 @@ export async function activate(context: any) {
                     value: 'action:configure',
                 },
                 {
-                    label: '↻ 刷新实时额度',
-                    description: '重新同步 Codex 实时接口额度',
+                    label: '↻ 刷新所有额度',
+                    description: '立即同步所有支持实时查询的 Agent 额度（Antigravity / Codex 等）',
                     value: 'action:refresh',
                 },
             ];
@@ -502,7 +501,7 @@ export async function activate(context: any) {
             if (val === 'action:configure') return configureModels();
             if (val === 'action:refresh') {
                 await syncLiveQuotas();
-                context.ui.showNotification('已刷新实时额度', { type: 'success', duration: 2000 });
+                context.ui.showNotification('已刷新所有额度', { type: 'success', duration: 2000 });
                 return { refreshed: true };
             }
             if (val.startsWith('agent:')) {
@@ -544,8 +543,8 @@ export async function activate(context: any) {
     });
 
     const refreshCmd = context.commands.register('refresh', {
-        title: 'Refresh Real Quotas',
-        description: 'Fetch live quota from supported providers (e.g., Codex)',
+        title: 'Refresh All Quotas',
+        description: 'Refresh remaining quotas for all supported Agents (Antigravity, Codex, etc.)',
         handler: async () => {
             await syncLiveQuotas();
             return {
