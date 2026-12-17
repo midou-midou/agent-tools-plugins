@@ -180,7 +180,43 @@ function resolveAgyBinary(): string {
     return 'agy';
 }
 
+async function runAgyUsageWinHidden(bin: string): Promise<string | null> {
+    const tmpDir = os.tmpdir();
+    const token = `${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const vbsPath = path.join(tmpDir, `agy_quota_${token}.vbs`);
+    const outPath = path.join(tmpDir, `agy_quota_${token}.txt`);
+
+    const esc = (s: string) => s.replace(/"/g, '""');
+    const cmd = `cmd /c ""${esc(bin)}" usage > "${esc(outPath)}" 2>nul"`;
+    const vbs = `Set sh = CreateObject("WScript.Shell")\r\nsh.Run "${cmd}", 0, True\r\n`;
+
+    try {
+        fs.writeFileSync(vbsPath, vbs, 'utf-8');
+        await new Promise<void>((resolve) => {
+            execFile('wscript.exe', ['//B', '//NoLogo', vbsPath], { timeout: 12000, windowsHide: true }, () => {
+                resolve();
+            });
+        });
+        if (!fs.existsSync(outPath)) return null;
+        const content = fs.readFileSync(outPath, 'utf-8');
+        return content.trim() ? content : null;
+    } catch {
+        return null;
+    } finally {
+        try {
+            if (fs.existsSync(vbsPath)) fs.unlinkSync(vbsPath);
+        } catch {}
+        try {
+            if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
+        } catch {}
+    }
+}
+
 async function runAgyUsageSilent(bin: string): Promise<string | null> {
+    if (process.platform === 'win32') {
+        return runAgyUsageWinHidden(bin);
+    }
+
     const bunGlobal = (globalThis as any).Bun;
     if (bunGlobal && typeof bunGlobal.spawn === 'function') {
         try {
