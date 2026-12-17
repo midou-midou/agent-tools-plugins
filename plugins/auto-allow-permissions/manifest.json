@@ -1,0 +1,66 @@
+{
+  "id": "auto-allow-permissions",
+  "name": "Auto-Allow Permissions",
+  "version": "1.0.0",
+  "description": "One-click status bar toggle and rule-based auto-approval for Alma permission requests.",
+  "author": "midou-midou",
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": "composite",
+  "permissions": [
+    "notifications",
+    "settings:read",
+    "settings:write"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "toggle",
+        "title": "Toggle Auto-Allow Permissions",
+        "category": "Auto-Allow"
+      },
+      {
+        "id": "selectMode",
+        "title": "Select Auto-Allow Mode",
+        "category": "Auto-Allow"
+      },
+      {
+        "id": "showStats",
+        "title": "Show Auto-Allow Activity",
+        "category": "Auto-Allow"
+      }
+    ],
+    "configuration": {
+      "title": "Auto-Allow Permissions",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["off", "whitelist", "all"],
+          "default": "whitelist",
+          "description": "Auto-approval mode: off (manual), whitelist (approve matching allowlist), or all (approve everything not in denylist)."
+        },
+        "allowlist": {
+          "type": "array",
+          "default": ["read", "list", "search", "grep", "glob", "view", "get", "stat"],
+          "description": "Case-insensitive substrings of tool/action names automatically approved in whitelist mode."
+        },
+        "denylist": {
+          "type": "array",
+          "default": ["delete", "rm -rf", "format", "shutdown"],
+          "description": "Case-insensitive substrings that are never auto-approved, even in all mode."
+        },
+        "notifyOnApprove": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a brief notification whenever a permission request is auto-approved."
+        }
+      }
+    }
+  },
+  "keywords": ["permissions", "auto-allow", "workflow", "productivity"]
+}
