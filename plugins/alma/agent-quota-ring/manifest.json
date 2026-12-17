@@ -32,6 +32,11 @@
         "category": "Quota Ring"
       },
       {
+        "id": "configureModels",
+        "title": "Configure Visible Models",
+        "category": "Quota Ring"
+      },
+      {
         "id": "refresh",
         "title": "Refresh Agent Quotas",
         "category": "Quota Ring"
@@ -40,6 +45,17 @@
     "configuration": {
       "title": "Agent Quota Ring",
       "properties": {
+        "showInStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show enabled agents' remaining quota in Alma's status bar."
+        },
+        "statusBarAlignment": {
+          "type": "string",
+          "enum": ["right", "left"],
+          "default": "right",
+          "description": "Position of the quota summary in Alma's status bar."
+        },
         "autoTrackAlmaUsage": {
           "type": "boolean",
           "default": true,

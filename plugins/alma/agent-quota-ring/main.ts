@@ -10,6 +10,7 @@ export interface AgentQuota {
     id: string;
     name: string;
     logo: AgentLogo;
+    enabled: boolean;
     remaining: number;
     total: number;
     unit: string;
@@ -47,6 +48,7 @@ function defaultAgents(): AgentQuota[] {
             id: 'claude',
             name: 'Claude',
             logo: 'claude',
+            enabled: true,
             remaining: 100,
             total: 100,
             unit: '%',
@@ -58,6 +60,7 @@ function defaultAgents(): AgentQuota[] {
             id: 'openai',
             name: 'OpenAI / Codex',
             logo: 'openai',
+            enabled: true,
             remaining: 100,
             total: 100,
             unit: '%',
@@ -69,6 +72,7 @@ function defaultAgents(): AgentQuota[] {
             id: 'gemini',
             name: 'Gemini',
             logo: 'gemini',
+            enabled: true,
             remaining: 100,
             total: 100,
             unit: '%',
@@ -80,6 +84,7 @@ function defaultAgents(): AgentQuota[] {
             id: 'cursor',
             name: 'Cursor',
             logo: 'cursor',
+            enabled: true,
             remaining: 500,
             total: 500,
             unit: 'reqs',
@@ -91,6 +96,7 @@ function defaultAgents(): AgentQuota[] {
             id: 'copilot',
             name: 'Copilot',
             logo: 'copilot',
+            enabled: true,
             remaining: 100,
             total: 100,
             unit: '%',
@@ -134,17 +140,33 @@ export async function activate(context: any) {
 
     const getLowThreshold = (): number => Number(context.settings.get('lowQuotaThreshold', 20));
     const isAutoTrack = (): boolean => Boolean(context.settings.get('autoTrackAlmaUsage', true));
+    const isShowInStatusBar = (): boolean => Boolean(context.settings.get('showInStatusBar', true));
+    const getAlignment = (): 'left' | 'right' =>
+        context.settings.get('statusBarAlignment', 'right') === 'left' ? 'left' : 'right';
+
+    // Ensure legacy saved items have enabled flag
+    agents = agents.map((a) => ({ ...a, enabled: a.enabled !== false }));
 
     const statusBar = context.ui.createStatusBarItem({
         id: 'quota-ring-status',
-        alignment: 'right',
+        alignment: getAlignment(),
         priority: 30,
     });
     statusBar.command = `${context.id}.openPanel`;
 
     const updateStatusBar = () => {
-        const top3 = agents.slice(0, 3);
-        const parts = top3.map((a) => {
+        if (!isShowInStatusBar()) {
+            statusBar.hide?.();
+            return;
+        }
+        const visible = agents.filter((a) => a.enabled !== false);
+        if (visible.length === 0) {
+            statusBar.text = '○ Quota (0)';
+            statusBar.tooltip = '未勾选任何模型（点击打开圆环面板进行勾选）';
+            statusBar.show();
+            return;
+        }
+        const parts = visible.slice(0, 4).map((a) => {
             const pct = pctOf(a);
             const shortName = a.name.split('/')[0].trim();
             return `${ringGlyph(pct)} ${shortName} ${pct}%`;
@@ -152,7 +174,7 @@ export async function activate(context: any) {
         statusBar.text = parts.join(' · ');
         statusBar.tooltip = [
             'Agent 剩余额度（点击打开圆环面板）',
-            ...agents.map((a) => `${ringGlyph(pctOf(a))} ${a.name}: ${pctOf(a)}% (${a.remaining}/${a.total} ${a.unit})`),
+            ...visible.map((a) => `${ringGlyph(pctOf(a))} ${a.name}: ${pctOf(a)}% (${a.remaining}/${a.total} ${a.unit})`),
         ].join('\n');
         statusBar.show();
     };
@@ -166,6 +188,25 @@ export async function activate(context: any) {
             res.end(JSON.stringify({ agents, lowQuotaThreshold: getLowThreshold() }));
             return;
         }
+        if (url === '/api/quotas/visibility' && req.method === 'POST') {
+            let body = '';
+            req.on('data', (chunk) => (body += chunk));
+            req.on('end', async () => {
+                try {
+                    const parsed = JSON.parse(body);
+                    const enabledSet = new Set<string>(Array.isArray(parsed.enabledIds) ? parsed.enabledIds.map(String) : []);
+                    agents = agents.map((a) => ({ ...a, enabled: enabledSet.has(a.id) }));
+                    await saveAgents();
+                    updateStatusBar();
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: true, enabledIds: Array.from(enabledSet) }));
+                } catch (err: any) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
+                }
+            });
+            return;
+        }
         if (url === '/api/quotas' && req.method === 'POST') {
             let body = '';
             req.on('data', (chunk) => (body += chunk));
@@ -177,6 +218,7 @@ export async function activate(context: any) {
                         id: String(item.id),
                         name: String(item.name || 'Custom Agent'),
                         logo: (item.logo || 'custom') as AgentLogo,
+                        enabled: idx >= 0 ? agents[idx].enabled !== false : true,
                         remaining: Math.max(0, Number(item.remaining ?? 0)),
                         total: Math.max(1, Number(item.total ?? 100)),
                         unit: String(item.unit ?? '%'),
@@ -292,6 +334,33 @@ export async function activate(context: any) {
         },
     });
 
+    const configureModelsCmd = context.commands.register('configureModels', {
+        title: 'Configure Visible Models',
+        description: 'Toggle which Agent/model quotas are shown in the status bar and ring panel',
+        handler: async () => {
+            const picked = await context.ui.showQuickPick(
+                agents.map((a) => ({
+                    label: `${a.enabled !== false ? '[✓]' : '[ ]'} ${a.name}`,
+                    description: a.enabled !== false ? '当前展示（点击隐藏）' : '当前隐藏（点击展示）',
+                    value: a.id,
+                })),
+                { title: '勾选 / 取消展示的模型' },
+            );
+            if (!picked) return { cancelled: true };
+            const id = picked.value ?? picked;
+            const target = agents.find((a) => a.id === id);
+            if (!target) return { cancelled: true };
+            target.enabled = target.enabled === false;
+            await saveAgents();
+            updateStatusBar();
+            context.ui.showNotification(
+                `${target.name} 已${target.enabled ? '开启展示' : '隐藏'}`,
+                { type: 'info', duration: 2500 },
+            );
+            return { id: target.id, enabled: target.enabled };
+        },
+    });
+
     const refreshCmd = context.commands.register('refresh', {
         title: 'Refresh Agent Quotas',
         description: 'Refresh local detection and status bar display',
@@ -317,6 +386,7 @@ export async function activate(context: any) {
             msgSub?.dispose?.();
             openPanelCmd?.dispose?.();
             updateQuotaCmd?.dispose?.();
+            configureModelsCmd?.dispose?.();
             refreshCmd?.dispose?.();
             settingsSub?.dispose?.();
             statusBar?.dispose?.();

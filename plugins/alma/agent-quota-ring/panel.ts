@@ -116,6 +116,7 @@ export function renderPanelHtml(): string {
       <p id="subtitle">点击任意 Agent 圆环卡片可手动校准剩余额度或新增自定义 Agent</p>
     </div>
     <div class="actions">
+      <button id="btnFilter">勾选显示模型</button>
       <button id="btnAdd">+ 添加 Agent</button>
       <button id="btnRefresh" class="primary">刷新状态</button>
     </div>
@@ -124,6 +125,18 @@ export function renderPanelHtml(): string {
   <div id="grid" class="grid"></div>
   <div class="footer-hint">数据每 10 秒自动同步 · 来自 Alma 本地插件 agent-quota-ring</div>
 </div>
+
+<dialog id="filterDialog">
+  <form method="dialog" id="filterForm">
+    <div class="modal-title">勾选要展示的模型 / Agent</div>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">选中的会在圆环面板与 Alma 状态栏展示，未选中的自动隐藏。</p>
+    <div id="filterList" style="display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto;"></div>
+    <div class="modal-actions">
+      <button type="button" id="btnFilterCancel">取消</button>
+      <button type="submit" class="primary">应用</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="editDialog">
   <form method="dialog" id="editForm">
@@ -194,7 +207,12 @@ function fmt(n) {
 function render() {
   const grid = document.getElementById('grid');
   grid.innerHTML = '';
-  for (const a of state.agents) {
+  const visibleAgents = state.agents.filter((a) => a.enabled !== false);
+  if (visibleAgents.length === 0) {
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:48px 16px;">当前未勾选任何模型，请点击右上角「勾选显示模型」选择要展示的 Agent。</div>';
+    return;
+  }
+  for (const a of visibleAgents) {
     const pct = a.total > 0 ? Math.max(0, Math.min(100, Math.round((a.remaining / a.total) * 100))) : 0;
     const offset = CIRCUMFERENCE * (1 - pct / 100);
     const color = ringColor(pct, state.lowQuotaThreshold || 20);
@@ -223,6 +241,36 @@ function render() {
     grid.appendChild(card);
   }
 }
+
+const filterDialog = document.getElementById('filterDialog');
+document.getElementById('btnFilter').onclick = () => {
+  const list = document.getElementById('filterList');
+  list.innerHTML = '';
+  for (const a of state.agents) {
+    const row = document.createElement('label');
+    row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:#0b0f17;border:1px solid var(--border);cursor:pointer;';
+    row.innerHTML = \`
+      <input type="checkbox" value="\${a.id}" \${a.enabled !== false ? 'checked' : ''} style="width:16px;height:16px;accent-color:#3b82f6;" />
+      <span style="display:inline-flex;align-items:center;">\${LOGOS[a.logo] || LOGOS.custom}</span>
+      <span style="flex:1;font-size:13px;font-weight:500;">\${a.name}</span>
+      <span style="font-size:12px;color:var(--muted);">\${a.remaining}/\${a.total} \${a.unit || ''}</span>
+    \`;
+    list.appendChild(row);
+  }
+  filterDialog.showModal();
+};
+document.getElementById('btnFilterCancel').onclick = () => filterDialog.close();
+document.getElementById('filterForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const checkedIds = Array.from(document.querySelectorAll('#filterList input[type="checkbox"]:checked')).map((el) => el.value);
+  await fetch('/api/quotas/visibility', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabledIds: checkedIds }),
+  });
+  filterDialog.close();
+  await load();
+};
 
 const dialog = document.getElementById('editDialog');
 function openModal(agent) {
