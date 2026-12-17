@@ -9,6 +9,7 @@
 | 插件名称 | 插件 ID | 简介 | 最低 Alma 版本 | 文档 |
 | --- | --- | --- | --- | --- |
 | **Auto-Allow Permissions** | `auto-allow-permissions` | 状态栏一键开关与基于白名单/黑名单的权限请求自动放行 | `>= 0.1.0` | [说明](./plugins/alma/auto-allow-permissions/README.md) |
+| **Agent Quota Ring** | `agent-quota-ring` | 圆环进度条 + Agent Logo 区分的剩余额度状态栏与可视化面板 | `>= 0.1.0` | [说明](./plugins/alma/agent-quota-ring/README.md) |
 
 ### Paseo 插件 (`plugins/paseo/`)
 
@@ -52,10 +53,15 @@ agent-tools-plugins/
 ├── LICENSE                            # MIT 许可证
 └── plugins/
     ├── alma/
-    │   └── auto-allow-permissions/    # Alma 权限自动放行插件
+    │   ├── auto-allow-permissions/    # Alma 权限自动放行插件
+    │   │   ├── README.md
+    │   │   ├── manifest.json
+    │   │   └── main.ts
+    │   └── agent-quota-ring/          # Alma Agent 圆环剩余额度插件
     │       ├── README.md
     │       ├── manifest.json
-    │       └── main.ts
+    │       ├── main.ts
+    │       └── panel.ts
     └── paseo/
         └── enter-to-approve/          # Paseo 回车同意批准插件
             ├── README.md

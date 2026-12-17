@@ -1,0 +1,59 @@
+{
+  "id": "agent-quota-ring",
+  "name": "Agent Quota Ring",
+  "version": "1.0.0",
+  "description": "Visual remaining-quota monitor with circular progress rings and distinct Agent logos in Alma.",
+  "author": "midou-midou",
+  "main": "main.ts",
+  "engines": {
+    "alma": ">=0.1.0"
+  },
+  "type": "composite",
+  "permissions": [
+    "notifications",
+    "settings:read",
+    "settings:write",
+    "system:openExternal",
+    "network:localhost"
+  ],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "openPanel",
+        "title": "Open Agent Quota Ring Panel",
+        "category": "Quota Ring"
+      },
+      {
+        "id": "updateQuota",
+        "title": "Update Agent Remaining Quota",
+        "category": "Quota Ring"
+      },
+      {
+        "id": "refresh",
+        "title": "Refresh Agent Quotas",
+        "category": "Quota Ring"
+      }
+    ],
+    "configuration": {
+      "title": "Agent Quota Ring",
+      "properties": {
+        "autoTrackAlmaUsage": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically deduct token usage from matching agent quotas during Alma chats."
+        },
+        "lowQuotaThreshold": {
+          "type": "number",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Percentage threshold below which an agent ring turns red and triggers a warning."
+        }
+      }
+    }
+  },
+  "keywords": ["quota", "usage", "status-bar", "ring", "claude", "codex", "gemini", "cursor"]
+}
